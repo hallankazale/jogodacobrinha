@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Cobrinha Online — Simples e Rápido</title>
+<meta name="theme-color" content="#0ea5e9" />
+<style>
+  :root{
+    --bg:#0b1220; --panel:#0f172a; --accent:#0ea5e9; --text:#e2e8f0; --muted:#94a3b8; --good:#22c55e; --bad:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,'Helvetica Neue',Arial; color:var(--text); background:radial-gradient(1200px 800px at 20% -10%, #0f1d38 0%, var(--bg) 60%);}
+  header{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;background:linear-gradient(180deg,rgba(255,255,255,.04),transparent);}
+  h1{font-size:18px;margin:0;font-weight:700;letter-spacing:.2px}
+  .badge{display:inline-flex;gap:6px;align-items:center;padding:6px 10px;border:1px solid rgba(255,255,255,.08);border-radius:999px;background:rgba(255,255,255,.04)}
+  .wrap{max-width:860px;margin:0 auto;padding:10px;display:grid;grid-template-columns:1fr;gap:10px}
+  .board{
+    display:grid;grid-template-columns:1fr 240px;gap:10px;
+  }
+  .panel{background:var(--panel);border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:10px}
+  canvas{width:100%;height:auto;display:block;background:#030712;border-radius:12px;border:1px solid rgba(255,255,255,.06)}
+  .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+  .stat{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:8px}
+  .stat small{color:var(--muted);display:block;font-size:12px}
+  .stat b{font-size:18px}
+  .controls{display:grid;gap:8px}
+  button, select{
+    width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.1);
+    background:linear-gradient(180deg,#1f2937,#0f172a);color:var(--text);font-weight:600
+  }
+  button:hover{filter:brightness(1.05)}
+  .grid-controls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+  .dpad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,64px);
+        gap:6px;justify-content:center;margin-top:8px}
+  .dpad button{padding:0;height:64px;border-radius:14px}
+  .dpad .spacer{visibility:hidden}
+  .legend{font-size:12px;color:var(--muted);text-align:center;margin-top:6px}
+  footer{padding:10px 12px;color:var(--muted);font-size:12px;text-align:center}
+  @media (max-width:920px){
+    .board{grid-template-columns:1fr}
+    canvas{aspect-ratio:1/1}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐍 Cobrinha Online</h1>
+  <div class="badge" title="Jogue no teclado ou toque">
+    <span>Teclado: ← ↑ → ↓ · Espaço: Pausa</span>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="board">
+    <div class="panel">
+      <canvas id="game" width="480" height="480"></canvas>
+    </div>
+    <aside class="panel">
+      <div class="stats">
+        <div class="stat"><small>Pontos</small><b id="score">0</b></div>
+        <div class="stat"><small>Recorde</small><b id="best">0</b></div>
+      </div>
+      <div class="controls">
+        <button id="play">▶️ Jogar / Reiniciar</button>
+        <button id="pause">⏸️ Pausar</button>
+        <select id="speed">
+          <option value="140">Velocidade: Leve</option>
+          <option value="110" selected>Velocidade: Média</option>
+          <option value="85">Velocidade: Rápida</option>
+          <option value="60">Velocidade: Insana</option>
+        </select>
+        <div class="grid-controls">
+          <button id="smaller">Grid −</button>
+          <button id="fit">Grid Padrão</button>
+          <button id="bigger">Grid +</button>
+        </div>
+      </div>
+
+      <div class="dpad" aria-label="Controles por toque">
+        <span class="spacer"></span>
+        <button data-dir="up">⬆️</button>
+        <span class="spacer"></span>
+        <button data-dir="left">⬅️</button>
+        <button data-dir="down">⬇️</button>
+        <button data-dir="right">➡️</button>
+      </div>
+      <div class="legend">Toque, deslize (swipe) ou use as setas do teclado</div>
+      <hr style="border-color:rgba(255,255,255,.06)">
+      <p style="font-size:13px;line-height:1.35;color:var(--muted)">
+        Objetivo: coma as maçãs (●) verdes, cresça e não bata nas paredes nem em você mesmo.
+      </p>
+    </aside>
+  </div>
+</div>
+
+<footer>Feito para rodar em qualquer hospedagem estática (ex.: GitHub Pages). Sem bibliotecas externas.</footer>
+
+<script>
+/* ====== Config Básica ====== */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d', { alpha:false });
+let GRID = 24;                 // células por lado (quadrado)
+let CELL;                      // tamanho do pixel/célula
+let tickMs = +document.getElementById('speed').value; // ms por passo
+let running = false, paused = false;
+let raf, lastStep = 0;
+
+const scoreEl = document.getElementById('score');
+const bestEl  = document.getElementById('best');
+bestEl.textContent = localStorage.getItem('snake_best') || 0;
+
+/* ====== Estado do Jogo ====== */
+let snake, dir, nextDir, apple, score;
+
+function resetGame(){
+  const mid = Math.floor(GRID/2);
+  snake = [{x:mid, y:mid},{x:mid-1, y:mid}, {x:mid-2,y:mid}];
+  dir = {x:1, y:0};
+  nextDir = {x:1, y:0};
+  apple = spawnApple();
+  score = 0;
+  scoreEl.textContent = score;
+  paused = false;
+  fitCanvas();
+}
+
+function spawnApple(){
+  while(true){
+    const a = { x: Math.floor(Math.random()*GRID), y: Math.floor(Math.random()*GRID) };
+    if (!snake.some(s=>s.x===a.x && s.y===a.y)) return a;
+  }
+}
+
+/* ====== Loop ====== */
+function loop(ts){
+  if (!running){ return; }
+  raf = requestAnimationFrame(loop);
+  if (paused) return;
+  if (ts - lastStep < tickMs) return;
+  lastStep = ts;
+
+  // aplica direção escolhida (impede reverter 180°)
+  if ( (nextDir.x !== -dir.x) || (nextDir.y !== -dir.y) ) dir = nextDir;
+
+  // próximo cabeça
+  const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+
+  // colisão com parede
+  if (head.x < 0 || head.y < 0 || head.x >= GRID || head.y >= GRID) return gameOver();
+
+  // colisão com o próprio corpo
+  if (snake.some((s,i)=> i>0 && s.x===head.x && s.y===head.y)) return gameOver();
+
+  // move
+  snake.unshift(head);
+
+  // verificar maçã
+  if (head.x === apple.x && head.y === apple.y){
+    score++;
+    scoreEl.textContent = score;
+    apple = spawnApple();
+    // acelera levemente a cada 4 pontos
+    if (score % 4 === 0) tickMs = Math.max(40, tickMs - 5);
+  } else {
+    snake.pop();
+  }
+
+  draw();
+}
+
+function gameOver(){
+  running = false;
+  cancelAnimationFrame(raf);
+  // recorde
+  const best = +localStorage.getItem('snake_best') || 0;
+  if (score > best){ localStorage.setItem('snake_best', score); bestEl.textContent = score; }
+  // flash vermelho
+  flash('#2b0b10', 160);
+  // mensagem
+  overlayMessage(`💥 Fim de jogo\nPontos: ${score}\n▶️ Clique em "Jogar / Reiniciar"`);
+}
+
+/* ====== Desenho ====== */
+function draw(){
+  // fundo
+  ctx.fillStyle = '#030712';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // grid sutil
+  ctx.strokeStyle = 'rgba(255,255,255,.04)';
+  ctx.lineWidth = 1;
+  for(let i=1;i<GRID;i++){
+    const p = i*CELL;
+    ctx.beginPath(); ctx.moveTo(p,0); ctx.lineTo(p,canvas.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,p); ctx.lineTo(canvas.width,p); ctx.stroke();
+  }
+
+  // maçã
+  const ax = apple.x*CELL, ay = apple.y*CELL, r = CELL*0.35;
+  ctx.fillStyle = '#22c55e';
+  ctx.beginPath(); ctx.arc(ax+CELL/2, ay+CELL/2, r, 0, Math.PI*2); ctx.fill();
+
+  // cobrinha
+  for(let i=snake.length-1;i>=0;i--){
+    const s = snake[i];
+    const x = s.x*CELL, y = s.y*CELL;
+    const grad = ctx.createLinearGradient(x,y,x+CELL,y+CELL);
+    grad.addColorStop(0, i===0 ? '#38bdf8' : '#1e293b');
+    grad.addColorStop(1, i===0 ? '#0284c7' : '#0f172a');
+    ctx.fillStyle = grad;
+    roundRect(ctx, x+1, y+1, CELL-2, CELL-2, Math.min(8, CELL/3));
+    ctx.fill();
+  }
+}
+
+/* ====== Util ====== */
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function overlayMessage(text){
+  // semi-transparente
+  ctx.fillStyle = 'rgba(0,0,0,.4)';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  // texto central
+  ctx.fillStyle = '#e2e8f0';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = Math.floor(canvas.width*0.05) + 'px system-ui,Arial';
+  const lines = String(text).split('\n');
+  const lh = canvas.height*0.07;
+  const startY = canvas.height/2 - (lines.length-1)*lh/2;
+  lines.forEach((ln,i)=> ctx.fillText(ln, canvas.width/2, startY + i*lh));
+}
+
+function flash(color='#162b1a', ms=120){
+  const prev = canvas.style.backgroundColor;
+  canvas.style.backgroundColor = color;
+  setTimeout(()=> canvas.style.backgroundColor = prev || '', ms);
+}
+
+function fitCanvas(){
+  // manter canvas quadrado e ajustar CELL
+  const size = Math.min(canvas.clientWidth, canvas.clientHeight || canvas.clientWidth);
+  canvas.width = size; canvas.height = size;
+  CELL = Math.floor(size / GRID);
+  // alinhar perfeitamente na borda da grade
+  canvas.width = canvas.height = CELL * GRID;
+  draw();
+}
+
+window.addEventListener('resize', fitCanvas);
+
+/* ====== Controles ====== */
+document.getElementById('play').addEventListener('click', ()=>{
+  resetGame();
+  running = true; lastStep = 0;
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+});
+
+document.getElementById('pause').addEventListener('click', ()=>{
+  if (!running) return;
+  paused = !paused;
+  if (paused) overlayMessage('⏸️ Pausado');
+  else draw();
+});
+
+document.getElementById('speed').addEventListener('change', (e)=>{
+  tickMs = +e.target.value;
+});
+
+document.getElementById('smaller').addEventListener('click', ()=>{
+  GRID = Math.max(12, GRID-2); fitCanvas(); draw();
+});
+document.getElementById('fit').addEventListener('click', ()=>{
+  GRID = 24; fitCanvas(); draw();
+});
+document.getElementById('bigger').addEventListener('click', ()=>{
+  GRID = Math.min(48, GRID+2); fitCanvas(); draw();
+});
+
+const keyMap = {
+  ArrowUp:{x:0,y:-1}, ArrowDown:{x:0,y:1}, ArrowLeft:{x:-1,y:0}, ArrowRight:{x:1,y:0},
+  w:{x:0,y:-1}, s:{x:0,y:1}, a:{x:-1,y:0}, d:{x:1,y:0}
+};
+window.addEventListener('keydown', (e)=>{
+  if (e.code === 'Space'){ e.preventDefault(); document.getElementById('pause').click(); return; }
+  const k = e.key;
+  if (keyMap[k]){
+    e.preventDefault();
+    nextDir = keyMap[k];
+  }
+});
+
+document.querySelectorAll('.dpad button[data-dir]').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    const d = btn.getAttribute('data-dir');
+    const map = {up:{x:0,y:-1},down:{x:0,y:1},left:{x:-1,y:0},right:{x:1,y:0}};
+    nextDir = map[d];
+  });
+});
+
+// Suporte a swipe (toque e arrastar)
+let touchStart = null;
+canvas.addEventListener('touchstart', (e)=>{ 
+  const t = e.changedTouches[0]; touchStart = {x:t.clientX, y:t.clientY}; 
+}, {passive:true});
+canvas.addEventListener('touchend', (e)=>{
+  if (!touchStart) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touchStart.x;
+  const dy = t.clientY - touchStart.y;
+  if (Math.abs(dx) > Math.abs(dy)){
+    nextDir = dx>0 ? {x:1,y:0} : {x:-1,y:0};
+  } else {
+    nextDir = dy>0 ? {x:0,y:1} : {x:0,y:-1};
+  }
+  touchStart = null;
+}, {passive:true});
+
+/* ====== Start inicial (tela pronta) ====== */
+resetGame();
+overlayMessage('▶️ Clique em "Jogar / Reiniciar"\nControles: ← ↑ → ↓ ou toque');
+</script>
+</body>
+</html>
